@@ -19,17 +19,17 @@ def _version():
 
 VERSION = _version()
 
-# Farben, Schrift und Leiste wie in der Wildkammer (wildkammer/app/web.py), damit beide Apps zusammenpassen.
+# Aufbau wie die Wildkammer, Farben wie Home Assistant (Grau/Weiß mit Blau), damit es zur HA-App passt.
 STIL = """
 :root { color-scheme: light dark;
-  --grund:#f2f1ec; --flaeche:#ffffff; --flaeche2:#f7f6f2; --text:#1d1e1a; --leise:#6b6d64; --linie:#e3e1d9;
-  --akzent:#2c6a4e; --akzent-hell:#e3efe8; --akzent-text:#fff; --warn:#b03a2b; --warn-hell:#fbe9e6; --warn-text:#fff;
-  --faehrt:#2f6fb0; --faehrt-hell:#e4eef8;
-  --schatten:0 1px 2px rgba(30,30,20,.06), 0 4px 14px rgba(30,30,20,.05); --rund:14px; --leiste:64px; }
+  --grund:#fafafa; --flaeche:#ffffff; --flaeche2:#f1f1f1; --text:#212121; --leise:#727272; --linie:#e3e3e3;
+  --akzent:#0288d1; --akzent-hell:#e1f2fb; --akzent-text:#fff; --warn:#d32f2f; --warn-hell:#fdecea; --warn-text:#fff;
+  --sonne:#c77800; --sonne-hell:#fff3dc;
+  --schatten:0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.05); --rund:14px; --leiste:64px; }
 @media (prefers-color-scheme: dark) { :root {
-  --grund:#121310; --flaeche:#1d1f1b; --flaeche2:#252722; --text:#eceae3; --leise:#a2a49a; --linie:#33352f;
-  --akzent:#72c29a; --akzent-hell:#1d3328; --akzent-text:#0d1a14; --warn:#f08e7c; --warn-hell:#3a1f1a; --warn-text:#2a0f0a;
-  --faehrt:#7fb2e8; --faehrt-hell:#1b2836;
+  --grund:#111111; --flaeche:#1c1c1c; --flaeche2:#262626; --text:#e1e1e1; --leise:#9b9b9b; --linie:#2e2e2e;
+  --akzent:#03a9f4; --akzent-hell:#0f2a38; --akzent-text:#fff; --warn:#ef6c5b; --warn-hell:#3a1c18; --warn-text:#fff;
+  --sonne:#ffb300; --sonne-hell:#3a2c0c;
   --schatten:none; } }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 html { -webkit-text-size-adjust:100%; }
@@ -73,12 +73,12 @@ ul.menue a::after { content:"›"; margin-left:8px; color:var(--leise); font-siz
 ul.menue .txt { display:flex; flex-direction:column; min-width:0; }
 ul.menue .txt small { font-weight:500; font-size:.8rem; }
 ul.menue .rechts { margin-left:auto; flex:none; text-align:right; font-variant-numeric:tabular-nums; }
-/* Symbol im Kästchen: grün = offen, grau = zu, blau = fährt */
+/* Symbol im Kästchen: gelb = offen (Sonne kommt rein), grau = zu, blau = fährt */
 .sym { width:40px; height:40px; border-radius:12px; display:flex; align-items:center; justify-content:center; flex:none;
   background:var(--flaeche2); color:var(--leise); transition:background .2s, color .2s; }
 .sym svg { width:24px; height:24px; }
-.sym.offen { background:var(--akzent-hell); color:var(--akzent); }
-.sym.faehrt { background:var(--faehrt-hell); color:var(--faehrt); }
+.sym.offen { background:var(--sonne-hell); color:var(--sonne); }
+.sym.faehrt { background:var(--akzent-hell); color:var(--akzent); }
 .sym.weg { background:var(--warn-hell); color:var(--warn); }
 .sym.gross { width:48px; height:48px; border-radius:14px; }
 .sym.gross svg { width:28px; height:28px; }
@@ -143,8 +143,8 @@ def zustand_von(z, typ):
 
 RAHMEN = """<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f2f1ec" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121310" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>{{ titel }}</title>
 <style>{{ stil|safe }}</style></head><body><main>
