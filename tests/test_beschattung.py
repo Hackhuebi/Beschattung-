@@ -39,10 +39,11 @@ class FalschesHA:
 
 
 @pytest.fixture
-def app(mod):
+def app(mod, tmp_path):
     web, raeume = mod
     ha = FalschesHA()
-    a = web.erstelle_app(raeume.pruefen(raeume.STANDARD), ha)
+    a = web.erstelle_app(raeume.pruefen(raeume.STANDARD), ha, endlagen=web.Endlagen(str(tmp_path / "e.json")),
+                         starte=lambda f: f(), schlafen=lambda s: None)
     return a.test_client(), ha
 
 
@@ -100,3 +101,38 @@ def test_eigene_datei_und_fehler(mod, tmp_path):
     p.write_text("- name: Büro\n  rollos:\n    - entity: licht.falsch\n", encoding="utf-8")
     r, hinweis = raeume.laden(str(p))
     assert "Fehler" in hinweis and len(r) == 4
+
+
+def test_fenster_fahren_nicht_mit(app):
+    c, ha = app
+    c.post("/api/aktion", json={"ziel": "alle", "dienst": "open_cover"})
+    assert "cover.galeriefenster" not in ha.aufrufe[-1][1] and len(ha.aufrufe[-1][1]) == 15
+    c.post("/api/aktion", json={"ziel": "raum:galerie", "dienst": "close_cover"})
+    assert "cover.galeriefenster" not in ha.aufrufe[-1][1]
+    c.post("/api/aktion", json={"ziel": "cover.galeriefenster", "dienst": "open_cover"})
+    assert ha.aufrufe[-1] == ("open_cover", ["cover.galeriefenster"], None)
+    assert "fahren keine Fenster" in c.get("/raum/galerie").get_data(as_text=True)
+
+
+def test_endlage_merken_und_anfahren(app, mod, tmp_path):
+    c, ha = app
+    k = "cover.raffstore_kuche_venetian_blinds_2"
+    r = c.post("/api/endlage", json={"ziel": k, "aktion": "merken"}).get_json()
+    assert r["endlage"] == {"pos": 60, "tilt": 50}
+    assert "Höhe 60 % · Lamellen 50 %" in c.get("/raum/wohnen").get_data(as_text=True)
+    c.post("/api/aktion", json={"ziel": "raum:wohnen", "dienst": "close_cover"})
+    zu = [a for a in ha.aufrufe if a[0] == "close_cover"][0]
+    assert k not in zu[1] and len(zu[1]) == 3
+    assert ("set_cover_position", [k], 60) in ha.aufrufe
+    assert ha.aufrufe[-1] == ("set_cover_tilt_position", [k], 50)
+    # bleibt nach Neustart erhalten
+    web, _ = mod
+    assert web.Endlagen(str(tmp_path / "e.json")).alle()[k] == {"pos": 60, "tilt": 50}
+    assert c.post("/api/endlage", json={"ziel": k, "aktion": "loeschen"}).get_json()["ok"]
+    assert "Ganz zu (Standard)" in c.get("/raum/wohnen").get_data(as_text=True)
+
+
+def test_endlage_nicht_bei_fahrt_oder_fenster(app):
+    c, ha = app
+    assert c.post("/api/endlage", json={"ziel": "cover.rollladen_gz", "aktion": "merken"}).status_code == 409
+    assert c.post("/api/endlage", json={"ziel": "cover.galeriefenster", "aktion": "merken"}).status_code == 400

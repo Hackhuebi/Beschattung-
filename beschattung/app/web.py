@@ -1,6 +1,9 @@
 """Weboberfläche der Beschattung: gleiche Optik wie die Wildkammer, steuert die Rollos über Home Assistant."""
+import json
 import os
 import re
+import threading
+import time
 from urllib.parse import urlparse
 
 from flask import Flask, abort, jsonify, render_template_string, request
@@ -96,6 +99,11 @@ ul.menue .rechts { margin-left:auto; flex:none; text-align:right; font-variant-n
 input[type=range] { width:100%; height:32px; accent-color:var(--akzent); margin:0; }
 .tasten { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-top:14px; }
 .fuss { text-align:center; margin-top:24px; }
+.hinweis { font-size:.78rem; color:var(--leise); margin:8px 2px 0; }
+.endlage { display:flex; align-items:center; gap:10px; margin-top:14px; padding-top:12px; border-top:1px solid var(--linie); }
+.endlage .txt { flex:1; min-width:0; font-size:.85rem; }
+.endlage .txt b { display:block; font-size:.9rem; }
+.endlage button { min-height:36px; padding:6px 12px; font-size:.85rem; }
 """
 
 
@@ -158,7 +166,7 @@ RAHMEN = """<!doctype html><html lang="de"><head><meta charset="utf-8">
 
 SKRIPT = """
 <script>
-const ZUSTAND = {{ url_for('api_zustand')|tojson }}, AKTION = {{ url_for('api_aktion')|tojson }};
+const ZUSTAND = {{ url_for('api_zustand')|tojson }}, AKTION = {{ url_for('api_aktion')|tojson }}, ENDLAGE = {{ url_for('api_endlage')|tojson }};
 const meldung = document.getElementById('meldung');
 let schnellBis = 0, laeuft = null, ziehen = new Set();
 function zeige(text) { meldung.textContent = text || ''; meldung.hidden = !text; }
@@ -200,6 +208,16 @@ document.addEventListener('click', e => {
   if (k.dataset.frage && !confirm(k.dataset.frage)) return;
   aktion(k.dataset.ziel || k.closest('[data-id]').dataset.id, k.dataset.dienst, k.dataset.wert ? Number(k.dataset.wert) : null);
 });
+document.addEventListener('click', async e => {
+  const k = e.target.closest('button[data-endlage]'); if (!k) return;
+  if (k.dataset.frage && !confirm(k.dataset.frage)) return;
+  try {
+    const a = await fetch(ENDLAGE, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ziel: k.closest('[data-id]').dataset.id, aktion: k.dataset.endlage})});
+    const d = await a.json();
+    if (d.ok) location.reload(); else zeige(d.fehler || 'Das hat nicht geklappt.');
+  } catch (f) { zeige('Keine Verbindung zu Home Assistant.'); }
+});
 document.querySelectorAll('input[data-regler]').forEach(r => {
   const anzeige = () => r.previousElementSibling.lastElementChild.textContent = r.value + ' %';
   r.addEventListener('pointerdown', () => ziehen.add(r));
@@ -239,6 +257,7 @@ UEBERSICHT = RAHMEN + """
     <button class="neben" data-ziel="raum:{{ r.schluessel }}" data-dienst="open_cover">{{ symbole.hoch|safe }}Auf</button>
     <button class="neben" data-ziel="raum:{{ r.schluessel }}" data-dienst="close_cover">{{ symbole.runter|safe }}Zu</button>
   </div>
+  {% if r.rollos|selectattr('typ', 'equalto', 'fenster')|list %}<p class="hinweis" style="margin:-6px 2px 12px">Auf/Zu fährt keine Fenster.</p>{% endif %}
 </div>
 {% endfor %}
 <p class="leise fuss">Beschattung {{ version }}</p>
@@ -250,6 +269,7 @@ RAUM = RAHMEN + """
   <button class="neben" data-ziel="raum:{{ r.schluessel }}" data-dienst="stop_cover">{{ symbole.stopp|safe }}Stopp</button>
   <button class="neben" data-ziel="raum:{{ r.schluessel }}" data-dienst="close_cover">{{ symbole.runter|safe }}Zu</button>
 </div>
+{% if r.rollos|selectattr('typ', 'equalto', 'fenster')|list %}<p class="hinweis">Auf, Stopp und Zu oben fahren keine Fenster. Fenster nur einzeln bedienen.</p>{% endif %}
 <h2>Einzeln</h2>
 {% for o in r.rollos %}{% set z = zustaende[o.entity] %}
 <div class="karte rollo" id="{{ o.entity }}" data-id="{{ o.entity }}">
@@ -259,28 +279,71 @@ RAUM = RAHMEN + """
     <span class="pz" data-pos>{% if z.pos is none %}–{% else %}{{ z.pos }}<small> %</small>{% endif %}</span>
   </div>
   <label class="regler"><span><span>{{ 'Höhe' if o.typ == 'raff' else 'Offen' }}</span><span>{{ z.pos if z.pos is not none else 0 }} %</span></span>
-    <input type="range" min="0" max="100" step="5" value="{{ z.pos or 0 }}" data-regler="set_cover_position" aria-label="Position {{ o.name }}"></label>
+    <input type="range" min="0" max="100" step="1" value="{{ z.pos or 0 }}" data-regler="set_cover_position" aria-label="Position {{ o.name }}"></label>
   {% if o.typ == 'raff' %}
   <label class="regler"><span><span>Lamellen</span><span>{{ z.tilt if z.tilt is not none else 0 }} %</span></span>
-    <input type="range" min="0" max="100" step="5" value="{{ z.tilt or 0 }}" data-regler="set_cover_tilt_position" aria-label="Lamellen {{ o.name }}"></label>
+    <input type="range" min="0" max="100" step="1" value="{{ z.tilt or 0 }}" data-regler="set_cover_tilt_position" aria-label="Lamellen {{ o.name }}"></label>
+  <p class="hinweis">0 % = Lamellen zu · 100 % = Lamellen offen</p>
   {% endif %}
   <div class="tasten">
     <button class="neben" data-dienst="open_cover" aria-label="Auf">{{ symbole.hoch|safe }}</button>
     <button class="neben" data-dienst="stop_cover" aria-label="Stopp">{{ symbole.stopp|safe }}</button>
     <button class="neben" data-dienst="close_cover" aria-label="Zu">{{ symbole.runter|safe }}</button>
   </div>
+  {% if o.typ != 'fenster' %}{% set el = endlagen.get(o.entity) %}
+  <div class="endlage">
+    <div class="txt"><b>Endlage für „Zu“</b>
+      <span class="leise">{% if el %}Höhe {{ el.pos }} %{% if el.tilt is not none %} · Lamellen {{ el.tilt }} %{% endif %}{% else %}Ganz zu (Standard){% endif %}</span></div>
+    {% if el %}<button class="neben" data-endlage="loeschen">Löschen</button>{% endif %}
+    <button class="neben" data-endlage="merken" data-frage="Aktuelle Stellung von {{ o.name }} als Endlage speichern? Ab dann fährt „Zu“ genau dorthin.">Jetzt merken</button>
+  </div>{% endif %}
 </div>
 {% endfor %}
 """ + ENDE
 
 
-def erstelle_app(raeume=None, ha=None, hinweis=None):
+class Endlagen:
+    """Gemerkte Endlagen für „Zu“, bleiben über Neustarts und Updates erhalten (/data)."""
+
+    def __init__(self, pfad=None):
+        self.pfad = pfad or os.environ.get("BESCHATTUNG_ENDLAGEN", "/data/endlagen.json")
+        self.sperre = threading.Lock()
+        try:
+            with open(self.pfad, encoding="utf-8") as f:
+                self.werte = {k: v for k, v in json.load(f).items() if isinstance(v, dict) and "pos" in v}
+        except (OSError, ValueError):
+            self.werte = {}
+
+    def alle(self):
+        return dict(self.werte)
+
+    def setzen(self, entity, wert):
+        with self.sperre:
+            if wert is None:
+                self.werte.pop(entity, None)
+            else:
+                self.werte[entity] = wert
+            tmp = self.pfad + ".neu"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.werte, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, self.pfad)
+
+
+def _im_hintergrund(aufgabe):
+    threading.Thread(target=aufgabe, daemon=True).start()
+
+
+def erstelle_app(raeume=None, ha=None, hinweis=None, endlagen=None, starte=_im_hintergrund, schlafen=time.sleep):
     app = Flask(__name__)
     if raeume is None:
         raeume, hinweis = raeume_modul.laden()
     ha = ha or HomeAssistant()
     typ_von = {o["entity"]: o["typ"] for r in raeume for o in r["rollos"]}
     alle = list(typ_von)
+    # Fenster fahren nie bei „Alle …“ oder Raum-Knöpfen mit, nur einzeln.
+    ohne_fenster = [e for e in alle if typ_von[e] != "fenster"]
+    endlagen = endlagen or Endlagen()
+    auftrag = {}  # Zähler je Rollo: ein neuer Befehl bricht das Nachstellen der Lamellen ab
 
     innen = app.wsgi_app
 
@@ -315,6 +378,25 @@ def erstelle_app(raeume=None, ha=None, hinweis=None):
 
     kontext = dict(stil=STIL, symbole=SYMBOLE, raeume=raeume, version=VERSION)
 
+    def endlage_anfahren(e, ziel, nummer):
+        # Erst die Höhe anfahren, dann warten bis das Rollo steht, dann die Lamellen stellen.
+        try:
+            ha.dienst("set_cover_position", [e], ziel["pos"])
+            if ziel.get("tilt") is None:
+                return
+            for _ in range(180):
+                schlafen(1)
+                if auftrag.get(e) != nummer:
+                    return
+                z = ha.zustaende([e]).get(e) or {}
+                p = (z.get("attributes") or {}).get("current_position")
+                if z.get("state") not in ("opening", "closing") and p is not None and abs(p - ziel["pos"]) <= 3:
+                    break
+            if auftrag.get(e) == nummer:
+                ha.dienst("set_cover_tilt_position", [e], ziel["tilt"])
+        except Exception as f:
+            print(f"Endlage {e}: {f}", flush=True)
+
     @app.get("/")
     def uebersicht():
         z, zahlen, fehler = zustaende()
@@ -328,7 +410,7 @@ def erstelle_app(raeume=None, ha=None, hinweis=None):
             abort(404)
         z, _, fehler = zustaende()
         return render_template_string(RAUM, titel=r["name"], aktiv=schluessel, r=r, zustaende=z,
-                                      meldung=fehler or hinweis, **kontext)
+                                      endlagen=endlagen.alle(), meldung=fehler or hinweis, **kontext)
 
     @app.get("/api/zustand")
     def api_zustand():
@@ -344,10 +426,10 @@ def erstelle_app(raeume=None, ha=None, hinweis=None):
         if dienst not in DIENSTE:
             return jsonify(ok=False, fehler="Unbekannte Aktion."), 400
         if ziel == "alle":
-            ids = alle
+            ids = ohne_fenster
         elif ziel.startswith("raum:"):
             r = next((r for r in raeume if r["schluessel"] == ziel[5:]), None)
-            ids = [o["entity"] for o in r["rollos"]] if r else []
+            ids = [o["entity"] for o in r["rollos"] if o["typ"] != "fenster"] if r else []
         else:
             ids = [ziel] if ziel in typ_von else []
         if not ids:
@@ -362,11 +444,42 @@ def erstelle_app(raeume=None, ha=None, hinweis=None):
             wert = int(round(wert))
         else:
             wert = None
+        for e in ids:
+            auftrag[e] = auftrag.get(e, 0) + 1
+        gemerkt = endlagen.alle() if dienst == "close_cover" else {}
+        mit_endlage = [e for e in ids if e in gemerkt and typ_von[e] != "fenster"]
+        normal = [e for e in ids if e not in mit_endlage]
         try:
-            ha.dienst(dienst, ids, wert)
+            if normal:
+                ha.dienst(dienst, normal, wert)
         except Exception as f:
             return jsonify(ok=False, fehler=f"Home Assistant hat abgelehnt: {f}"), 502
+        for e in mit_endlage:
+            starte(lambda e=e, n=auftrag[e]: endlage_anfahren(e, gemerkt[e], n))
         return jsonify(ok=True, anzahl=len(ids))
+
+    @app.post("/api/endlage")
+    def api_endlage():
+        daten = request.get_json(silent=True) or {}
+        e, aktion = str(daten.get("ziel", "")), daten.get("aktion")
+        if e not in typ_von or typ_von[e] == "fenster":
+            return jsonify(ok=False, fehler="Für dieses Rollo gibt es keine Endlage."), 400
+        if aktion == "loeschen":
+            endlagen.setzen(e, None)
+            return jsonify(ok=True)
+        if aktion != "merken":
+            return jsonify(ok=False, fehler="Unbekannte Aktion."), 400
+        try:
+            z = ha.zustaende([e]).get(e)
+        except Exception as f:
+            return jsonify(ok=False, fehler=f"Home Assistant antwortet nicht: {f}"), 502
+        a = (z or {}).get("attributes") or {}
+        if not z or z.get("state") in ("opening", "closing") or a.get("current_position") is None:
+            return jsonify(ok=False, fehler="Erst warten, bis das Rollo steht. Es meldet gerade keine feste Position."), 409
+        wert = {"pos": int(a["current_position"]),
+                "tilt": int(a["current_tilt_position"]) if typ_von[e] == "raff" and a.get("current_tilt_position") is not None else None}
+        endlagen.setzen(e, wert)
+        return jsonify(ok=True, endlage=wert)
 
     return app
 
