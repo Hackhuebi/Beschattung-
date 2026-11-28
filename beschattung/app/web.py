@@ -132,12 +132,21 @@ SYMBOLE = {
 TEXTE = {"open": "Offen", "closed": "Zu", "opening": "Fährt hoch", "closing": "Fährt runter"}
 
 
-def zustand_von(z, typ):
-    """Macht aus dem Home-Assistant-Zustand das, was die Oberfläche anzeigt."""
+def zustand_von(z, typ, befohlen=None):
+    """Macht aus dem Home-Assistant-Zustand das, was die Oberfläche anzeigt.
+
+    befohlen: zuletzt per App gestellte Lamellenstellung. Manche Raffstore-Aktoren melden die
+    Lamellen nicht richtig zurück; dann zeigen wir den eigenen Befehl statt des gemeldeten Werts.
+    """
     if not z or z.get("state") in (None, "unavailable", "unknown"):
-        return {"klasse": "weg", "text": "Nicht erreichbar", "pos": None, "tilt": None, "offen": False}
+        return {"klasse": "weg", "text": "Nicht erreichbar", "pos": None, "tilt": None, "gemeldet": None, "offen": False}
     s, a = z["state"], z.get("attributes") or {}
     pos, tilt = a.get("current_position"), a.get("current_tilt_position")
+    gemeldet = None
+    if typ == "raff" and befohlen is not None:
+        if tilt is not None and tilt != befohlen:
+            gemeldet = tilt
+        tilt = befohlen
     if pos is None:
         pos = 100 if s == "open" else 0 if s == "closed" else None
     text = TEXTE.get(s, s)
@@ -146,7 +155,7 @@ def zustand_von(z, typ):
     if typ == "raff" and tilt is not None:
         text += f" · Lamellen {tilt}\u00a0%"
     klasse = "faehrt" if s in ("opening", "closing") else "offen" if s == "open" else "zu"
-    return {"klasse": klasse, "text": text, "pos": pos, "tilt": tilt, "offen": s != "closed"}
+    return {"klasse": klasse, "text": text, "pos": pos, "tilt": tilt, "gemeldet": gemeldet, "offen": s != "closed"}
 
 
 RAHMEN = """<!doctype html><html lang="de"><head><meta charset="utf-8">
@@ -176,6 +185,7 @@ function anwenden(daten) {
       el.querySelectorAll('[data-text]').forEach(t => t.textContent = z.text);
       el.querySelectorAll('[data-pos]').forEach(p => p.innerHTML = z.pos == null ? '–' : z.pos + '<small> %</small>');
       el.querySelectorAll('.sym').forEach(s => { s.classList.remove('offen', 'zu', 'faehrt', 'weg'); s.classList.add(z.klasse); });
+      el.querySelectorAll('[data-gemeldet]').forEach(g => g.textContent = z.gemeldet == null ? '' : ' · Aktor meldet ' + z.gemeldet + ' %');
       el.querySelectorAll('.balken i').forEach(b => b.style.width = (z.pos || 0) + '%');
       el.querySelectorAll('input[data-regler]').forEach(r => {
         const w = r.dataset.regler === 'set_cover_tilt_position' ? z.tilt : z.pos;
@@ -283,7 +293,7 @@ RAUM = RAHMEN + """
   {% if o.typ == 'raff' %}
   <label class="regler"><span><span>Lamellen</span><span>{{ z.tilt if z.tilt is not none else 0 }} %</span></span>
     <input type="range" min="0" max="100" step="1" value="{{ z.tilt or 0 }}" data-regler="set_cover_tilt_position" aria-label="Lamellen {{ o.name }}"></label>
-  <p class="hinweis">0 % = Lamellen zu · 100 % = Lamellen offen</p>
+  <p class="hinweis">0 % = Lamellen zu · 100 % = Lamellen offen<span data-gemeldet>{% if z.gemeldet is not none %} · Aktor meldet {{ z.gemeldet }} %{% endif %}</span></p>
   {% endif %}
   <div class="tasten">
     <button class="neben" data-dienst="open_cover" aria-label="Auf">{{ symbole.hoch|safe }}</button>
@@ -343,6 +353,7 @@ def erstelle_app(raeume=None, ha=None, hinweis=None, endlagen=None, starte=_im_h
     # Fenster fahren nie bei „Alle …“ oder Raum-Knöpfen mit, nur einzeln.
     ohne_fenster = [e for e in alle if typ_von[e] != "fenster"]
     endlagen = endlagen or Endlagen()
+    befohlen = {}  # zuletzt gestellte Lamellen je Raffstore, gilt bis Höhe oder Auf/Zu wieder fährt
     auftrag = {}  # Zähler je Rollo: ein neuer Befehl bricht das Nachstellen der Lamellen ab
 
     innen = app.wsgi_app
@@ -370,7 +381,7 @@ def erstelle_app(raeume=None, ha=None, hinweis=None, endlagen=None, starte=_im_h
             roh, fehler = ha.zustaende(alle), None
         except Exception as f:
             roh, fehler = {}, f"Home Assistant antwortet nicht: {f}"
-        z = {e: zustand_von(roh.get(e), typ_von[e]) for e in alle}
+        z = {e: zustand_von(roh.get(e), typ_von[e], befohlen.get(e)) for e in alle}
         zahlen = {"offen": sum(1 for v in z.values() if v["klasse"] == "offen"),
                   "zu": sum(1 for v in z.values() if v["klasse"] == "zu"),
                   "faehrt": sum(1 for v in z.values() if v["klasse"] == "faehrt")}
@@ -394,6 +405,7 @@ def erstelle_app(raeume=None, ha=None, hinweis=None, endlagen=None, starte=_im_h
                     break
             if auftrag.get(e) == nummer:
                 ha.dienst("set_cover_tilt_position", [e], ziel["tilt"])
+                befohlen[e] = ziel["tilt"]
         except Exception as f:
             print(f"Endlage {e}: {f}", flush=True)
 
@@ -446,6 +458,10 @@ def erstelle_app(raeume=None, ha=None, hinweis=None, endlagen=None, starte=_im_h
             wert = None
         for e in ids:
             auftrag[e] = auftrag.get(e, 0) + 1
+            if dienst == "set_cover_tilt_position":
+                befohlen[e] = wert
+            elif dienst != "stop_cover":
+                befohlen.pop(e, None)  # Behang fährt, die Lamellen stellen sich dabei neu
         gemerkt = endlagen.alle() if dienst == "close_cover" else {}
         mit_endlage = [e for e in ids if e in gemerkt and typ_von[e] != "fenster"]
         normal = [e for e in ids if e not in mit_endlage]
@@ -476,8 +492,8 @@ def erstelle_app(raeume=None, ha=None, hinweis=None, endlagen=None, starte=_im_h
         a = (z or {}).get("attributes") or {}
         if not z or z.get("state") in ("opening", "closing") or a.get("current_position") is None:
             return jsonify(ok=False, fehler="Erst warten, bis das Rollo steht. Es meldet gerade keine feste Position."), 409
-        wert = {"pos": int(a["current_position"]),
-                "tilt": int(a["current_tilt_position"]) if typ_von[e] == "raff" and a.get("current_tilt_position") is not None else None}
+        tilt = befohlen.get(e, a.get("current_tilt_position")) if typ_von[e] == "raff" else None
+        wert = {"pos": int(a["current_position"]), "tilt": int(tilt) if tilt is not None else None}
         endlagen.setzen(e, wert)
         return jsonify(ok=True, endlage=wert)
 

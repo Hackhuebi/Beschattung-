@@ -136,3 +136,15 @@ def test_endlage_nicht_bei_fahrt_oder_fenster(app):
     c, ha = app
     assert c.post("/api/endlage", json={"ziel": "cover.rollladen_gz", "aktion": "merken"}).status_code == 409
     assert c.post("/api/endlage", json={"ziel": "cover.galeriefenster", "aktion": "merken"}).status_code == 400
+
+
+def test_lamellen_befehl_statt_falscher_rueckmeldung(app):
+    c, ha = app
+    k = "cover.raffstore_kuche_venetian_blinds_2"
+    ha.z[k]["attributes"]["current_tilt_position"] = 18  # Aktor meldet immer 18
+    c.post("/api/aktion", json={"ziel": k, "dienst": "set_cover_tilt_position", "wert": 70})
+    z = c.get("/api/zustand").get_json()["rollos"][k]
+    assert z["tilt"] == 70 and z["gemeldet"] == 18 and "Lamellen 70" in z["text"]
+    assert c.post("/api/endlage", json={"ziel": k, "aktion": "merken"}).get_json()["endlage"]["tilt"] == 70
+    c.post("/api/aktion", json={"ziel": k, "dienst": "open_cover"})
+    assert c.get("/api/zustand").get_json()["rollos"][k]["tilt"] == 18
