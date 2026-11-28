@@ -1,6 +1,7 @@
 """Verbindung zu Home Assistant über den Supervisor."""
 import json
 import os
+import urllib.error
 import urllib.request
 
 API = "http://supervisor/core/api"
@@ -36,3 +37,15 @@ class HomeAssistant:
         if feld:
             daten[feld] = wert
         self._anfrage(f"/services/cover/{dienst}", daten)
+
+    def hoehe_und_lamellen(self, entity, position, tilt):
+        """Somfy über Overkiz/TaHoma: Höhe und Lamellen in einer Fahrt (ohne Zwischenstopp).
+        Gibt False zurück, wenn es die Aktion in dieser Installation nicht gibt."""
+        try:
+            self._anfrage("/services/overkiz/set_cover_position_and_tilt",
+                          {"entity_id": entity, "position": position, "tilt_position": tilt})
+            return True
+        except urllib.error.HTTPError as f:
+            if f.code in (400, 404):
+                return False
+            raise

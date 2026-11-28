@@ -390,8 +390,12 @@ def erstelle_app(raeume=None, ha=None, hinweis=None, endlagen=None, starte=_im_h
     kontext = dict(stil=STIL, symbole=SYMBOLE, raeume=raeume, version=VERSION)
 
     def endlage_anfahren(e, ziel, nummer):
-        # Erst die Höhe anfahren, dann warten bis das Rollo steht, dann die Lamellen stellen.
+        # Somfy (Overkiz): beides in einer Fahrt. Sonst erst Höhe, warten bis es steht, dann Lamellen.
         try:
+            if ziel.get("tilt") is not None and getattr(ha, "hoehe_und_lamellen", None) \
+                    and ha.hoehe_und_lamellen(e, ziel["pos"], ziel["tilt"]):
+                befohlen[e] = ziel["tilt"]
+                return
             ha.dienst("set_cover_position", [e], ziel["pos"])
             if ziel.get("tilt") is None:
                 return

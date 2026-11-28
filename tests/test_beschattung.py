@@ -148,3 +148,20 @@ def test_lamellen_befehl_statt_falscher_rueckmeldung(app):
     assert c.post("/api/endlage", json={"ziel": k, "aktion": "merken"}).get_json()["endlage"]["tilt"] == 70
     c.post("/api/aktion", json={"ziel": k, "dienst": "open_cover"})
     assert c.get("/api/zustand").get_json()["rollos"][k]["tilt"] == 18
+
+
+def test_endlage_somfy_in_einer_fahrt(mod, tmp_path):
+    web, raeume = mod
+
+    class SomfyHA(FalschesHA):
+        def hoehe_und_lamellen(self, e, pos, tilt):
+            self.aufrufe.append(("overkiz", [e], (pos, tilt)))
+            return True
+
+    ha = SomfyHA()
+    c = web.erstelle_app(raeume.pruefen(raeume.STANDARD), ha, endlagen=web.Endlagen(str(tmp_path / "e.json")),
+                         starte=lambda f: f(), schlafen=lambda s: None).test_client()
+    k = "cover.raffstore_kuche_venetian_blinds_2"
+    c.post("/api/endlage", json={"ziel": k, "aktion": "merken"})
+    c.post("/api/aktion", json={"ziel": k, "dienst": "close_cover"})
+    assert ha.aufrufe == [("overkiz", [k], (60, 50))]
